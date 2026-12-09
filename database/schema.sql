@@ -272,8 +272,8 @@ CREATE TABLE IF NOT EXISTS `order_items` (
 CREATE TABLE IF NOT EXISTS `distributor_pix` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `order_id` INT UNSIGNED NOT NULL,
-  `product_id` INT UNSIGNED NOT NULL,
-  `customer_id` INT UNSIGNED NOT NULL,
+  `product_id` INT UNSIGNED DEFAULT NULL,
+  `customer_id` INT UNSIGNED DEFAULT NULL,
   `created_by` INT UNSIGNED NOT NULL,
   `amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
   `expires_at` DATETIME NOT NULL,
@@ -412,3 +412,4 @@ INSERT INTO `system_info` (`meta_field`, `meta_value`) VALUES
 ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`);
 
 SET FOREIGN_KEY_CHECKS = 1;
+
