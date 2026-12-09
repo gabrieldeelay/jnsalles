@@ -274,9 +274,8 @@ class Distributor extends DBConnection
 
         $rawAmount = preg_replace('/[^0-9,.-]/', '', (string) ($_POST['amount'] ?? ''));
         $amount = round((float) str_replace(',', '.', $rawAmount), 2);
-        $allowedAmounts = [10.00, 20.00, 50.00, 100.00, 200.00, 500.00, 1000.00];
-        if (!in_array($amount, $allowedAmounts, true)) {
-            return $this->response(['status' => 'failed', 'msg' => 'Escolha um valor PIX pré-definido.']);
+        if (!is_finite($amount) || $amount < 0.01) {
+            return $this->response(['status' => 'failed', 'msg' => 'Informe um valor PIX válido, incluindo os centavos.']);
         }
 
         $this->conn->begin_transaction();
