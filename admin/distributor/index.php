@@ -18,6 +18,7 @@ $gatewayDefinitions = payment_provider_definitions();
 $activeGatewayLabel = $activeGateway && isset($gatewayDefinitions[$activeGateway])
     ? $gatewayDefinitions[$activeGateway]['label']
     : 'Nenhum gateway único ativo';
+$pixAmounts = [10, 20, 50, 100, 200, 500, 1000];
 ?>
 
 <style>
@@ -30,19 +31,16 @@ $activeGatewayLabel = $activeGateway && isset($gatewayDefinitions[$activeGateway
             <div>
                 <p class="distributor-eyebrow">Operação administrativa</p>
                 <h2>Distribuidor</h2>
-                <p>Gere PIX rápidos para uma campanha, acompanhe até 30 cobranças simultâneas e distribua cotas aleatórias ou específicas para clientes.</p>
+                <p>Gere PIX avulsos escolhendo somente um valor, acompanhe até 30 cobranças simultâneas e distribua cotas em uma ação separada.</p>
             </div>
         </header>
 
         <div class="distributor-grid">
             <section class="distributor-card">
-                <div class="distributor-card-head"><h3>Gerar PIX instantâneo</h3><p>Gateway ativo: <strong><?= htmlspecialchars($activeGatewayLabel, ENT_QUOTES, 'UTF-8') ?></strong>. O PIX e as cotas reservadas expiram cinco minutos depois da geração.</p></div>
+                <div class="distributor-card-head"><h3>Gerar PIX instantâneo</h3><p>Gateway ativo: <strong><?= htmlspecialchars($activeGatewayLabel, ENT_QUOTES, 'UTF-8') ?></strong>. Este PIX é avulso: não reserva, distribui ou anexa cotas.</p></div>
                 <div class="distributor-card-body">
                     <form id="distributor-pix-form" autocomplete="off">
-                        <div class="distributor-field"><label for="pix-product">Campanha</label><select id="pix-product" name="product_id" required><option value="">Selecione uma campanha</option><?php foreach ($campaigns as $campaign): ?><option value="<?= (int) $campaign['id'] ?>" data-price="<?= htmlspecialchars((string) $campaign['price'], ENT_QUOTES, 'UTF-8') ?>" data-presets="<?= htmlspecialchars(json_encode([(int) $campaign['qty_select_1'], (int) $campaign['qty_select_2'], (int) $campaign['qty_select_3'], (int) $campaign['qty_select_4'], (int) $campaign['qty_select_5'], (int) $campaign['qty_select_6']]), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars((string) $campaign['name'], ENT_QUOTES, 'UTF-8') ?> — R$ <?= number_format((float) $campaign['price'], 2, ',', '.') ?></option><?php endforeach; ?></select></div>
-                        <div class="distributor-field"><label for="pix-customer">Cliente</label><select id="pix-customer" name="customer_id" required><option value="">Selecione um cliente</option><?php foreach ($customers as $customer): ?><option value="<?= (int) $customer['id'] ?>"><?= htmlspecialchars(trim($customer['firstname'] . ' ' . $customer['lastname']), ENT_QUOTES, 'UTF-8') ?> — <?= htmlspecialchars((string) $customer['phone'], ENT_QUOTES, 'UTF-8') ?></option><?php endforeach; ?></select></div>
-                        <div class="distributor-row"><div class="distributor-field"><label for="pix-quantity">Quantidade de cotas</label><input id="pix-quantity" name="quantity" type="number" min="1" max="50000" value="1" required><span class="distributor-hint">Escolha um valor pré-definido ou informe outra quantidade.</span><div class="distributor-presets" id="pix-presets"></div></div><div class="distributor-field"><label for="pix-mode">Distribuição</label><select id="pix-mode" name="allocation_mode"><option value="random">Cotas aleatórias</option><option value="specific">Cotas específicas</option></select><span class="distributor-hint">As cotas ficam reservadas junto do PIX.</span></div></div>
-                        <div class="distributor-field distributor-specific" id="pix-specific-wrap"><label for="pix-numbers">Cotas específicas</label><textarea id="pix-numbers" name="numbers" placeholder="Ex.: 001, 025, 777"></textarea><span class="distributor-hint">Separe por vírgula, espaço ou ponto e vírgula.</span></div>
+                        <div class="distributor-field"><label for="pix-amount">Valor do PIX</label><select id="pix-amount" name="amount" required><option value="">Selecione um valor pré-definido</option><?php foreach ($pixAmounts as $pixAmount): ?><option value="<?= number_format((float) $pixAmount, 2, '.', '') ?>">R$ <?= number_format((float) $pixAmount, 2, ',', '.') ?></option><?php endforeach; ?></select><span class="distributor-hint">Somente o valor será usado para criar a cobrança.</span></div>
                         <div class="distributor-total">Total do PIX: <strong id="pix-total">R$ 0,00</strong></div>
                         <div class="distributor-actions"><span class="distributor-hint">Limite: 30 PIX ativos por vez.</span><button class="distributor-button" id="generate-pix" type="submit">Gerar PIX</button></div>
                         <div class="distributor-message" id="pix-message" role="status" aria-live="polite"></div>
@@ -83,19 +81,11 @@ $activeGatewayLabel = $activeGateway && isset($gatewayDefinitions[$activeGateway
     var timer;
     var money = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL'});
     function message(target, type, text){ var el=$(target); el.attr('class','distributor-message ' + type).text(text).show(); }
-    function selectedPixOption(){ return $('#pix-product option:selected'); }
     function updatePixTotal(){
-        var price=parseFloat(selectedPixOption().data('price'))||0;
-        var quantity=parseInt($('#pix-quantity').val(),10)||0;
-        $('#pix-total').text(money.format(price*quantity));
+        var amount=parseFloat($('#pix-amount').val())||0;
+        $('#pix-total').text(money.format(amount));
     }
     function toggleSpecific(mode, prefix){ $('#' + prefix + '-specific-wrap').toggleClass('visible', mode === 'specific'); }
-    function renderPresets(){
-        var values=[]; try { values=JSON.parse(selectedPixOption().attr('data-presets')||'[]'); } catch (ignored) {}
-        var price=parseFloat(selectedPixOption().data('price'))||0;
-        var holder=$('#pix-presets').empty();
-        values.filter(function(value,index){ return value>0 && values.indexOf(value)===index; }).forEach(function(value){ $('<button type="button" class="distributor-preset">').text(value+' cotas · '+money.format(price*value)).data('quantity',value).appendTo(holder); });
-    }
     function renderPix(){
         var holder=$('#pix-slots').empty();
         if(!pixSlots.length){ holder.html('<div class="pix-empty">Nenhum PIX ativo. Os PIX gerados aparecerão aqui por cinco minutos.</div>'); $('#pix-index').text('0 de 0'); $('#pix-prev,#pix-next').prop('disabled',true); return; }
@@ -105,7 +95,7 @@ $activeGatewayLabel = $activeGateway && isset($gatewayDefinitions[$activeGateway
         var card=$('<article class="pix-card">');
         $('<div class="pix-card-top"><strong>PIX #'+pix.order_id+'</strong><span class="'+(pix.status==='paid'?'paid':'')+'">'+status+'</span></div>').appendTo(card);
         var meta=$('<div class="pix-meta">').appendTo(card);
-        [['Campanha',pix.campaign],['Cliente',pix.customer],['Valor','R$ '+pix.amount],['Cotas',pix.numbers]].forEach(function(item){ $('<div><small>'+item[0]+'</small><b></b></div>').find('b').text(item[1]).end().appendTo(meta); });
+        [['Valor','R$ '+pix.amount],['Gateway',pix.provider||'Gateway ativo'],['Vínculo',pix.customer||'Sem cliente'],['Cotas',pix.numbers||'Não anexadas']].forEach(function(item){ $('<div><small>'+item[0]+'</small><b></b></div>').find('b').text(item[1]).end().appendTo(meta); });
         $('<textarea readonly class="pix-code">').val(pix.pix_code).appendTo(card);
         $('<button type="button" class="distributor-button secondary pix-copy">Copiar código PIX</button>').data('code',pix.pix_code).appendTo(card);
         holder.append(card); $('#pix-index').text((pixIndex+1)+' de '+pixSlots.length); $('#pix-prev').prop('disabled',pixIndex<=0); $('#pix-next').prop('disabled',pixIndex>=pixSlots.length-1);
@@ -117,11 +107,8 @@ $activeGatewayLabel = $activeGateway && isset($gatewayDefinitions[$activeGateway
         var changed=false; pixSlots=pixSlots.filter(function(item){ item.remaining_seconds=Math.max(0,(item.remaining_seconds||0)-1); if(item.remaining_seconds===0){ changed=true; return false; } return true; });
         if(changed) renderPix();
     }
-    $('#pix-product').on('change',function(){ renderPresets(); updatePixTotal(); });
-    $('#pix-quantity').on('input',updatePixTotal);
-    $('#pix-mode').on('change',function(){ toggleSpecific(this.value,'pix'); });
+    $('#pix-amount').on('change',updatePixTotal);
     $('#quota-mode').on('change',function(){ toggleSpecific(this.value,'quota'); });
-    $('#pix-presets').on('click','.distributor-preset',function(){ $('.distributor-preset').removeClass('is-selected'); $(this).addClass('is-selected'); $('#pix-quantity').val($(this).data('quantity')).trigger('input'); });
     $('#pix-prev').on('click',function(){ if(pixIndex>0){ pixIndex--; renderPix(); } });
     $('#pix-next').on('click',function(){ if(pixIndex<pixSlots.length-1){ pixIndex++; renderPix(); } });
     $('#pix-slots').on('click','.pix-copy',function(){ var button=$(this), code=button.data('code')||''; navigator.clipboard.writeText(code).then(function(){ button.text('Código copiado'); setTimeout(function(){button.text('Copiar código PIX');},1400); }); });
@@ -133,6 +120,7 @@ $activeGatewayLabel = $activeGateway && isset($gatewayDefinitions[$activeGateway
         event.preventDefault(); var button=$('#assign-quotas'); button.prop('disabled',true).text('Distribuindo...'); $('#quota-message').hide();
         $.ajax({url:api+'assign_quotas',method:'POST',data:$(this).serialize(),dataType:'json',timeout:30000}).done(function(response){ if(response.status==='success'){ message('#quota-message','success',response.msg+' Cotas: '+response.numbers.join(', ')); $('#quota-numbers').val(''); $('#quota-quantity').val(1); } else { message('#quota-message','error',response.msg||'Não foi possível distribuir as cotas.'); } }).fail(function(xhr){ message('#quota-message','error',(xhr.responseJSON&&xhr.responseJSON.msg)||'O servidor não respondeu à distribuição.'); }).always(function(){button.prop('disabled',false).text('Dar cotas ao cliente');});
     });
-    renderPresets(); updatePixTotal(); toggleSpecific('random','pix'); toggleSpecific('random','quota'); loadPix(); timer=setInterval(tick,1000); setInterval(loadPix,30000);
+    updatePixTotal(); toggleSpecific('random','quota'); loadPix(); timer=setInterval(tick,1000); setInterval(loadPix,30000);
 })(jQuery);
 </script>
+
