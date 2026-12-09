@@ -54,6 +54,9 @@ switch ($pageTitle) {
     case 'customers':
         echo 'Clientes - ' . $siteName;
         break;
+    case 'distributor':
+        echo 'Distribuidor - ' . $siteName;
+        break;
     case 'customers/manage_customer':
         echo 'Editar usuário - ' . $siteName;
         break;
@@ -197,6 +200,20 @@ echo "\r\n" .
    '<i class="fa-duotone w-6 fa-cart-shopping text-lg"></i>' .
     "\r\n" .
     '                <span class="ml-4">Pedidos</span>' .
+    "\r\n" .
+    '              </a>' .
+    "\r\n" .
+    '            </li>' .
+    "\r\n" .
+    '            <li class="relative px-6 py-3">' .
+    "\r\n" .
+    '              <a target="_parent" class="inline-flex items-center w-full text-sm font-semibold transition-colors duration-150 hover:text-gray-800 dark:hover:text-gray-200"' .
+    "\r\n" .
+    '                href="./?page=distributor">' .
+    "\r\n" .
+    '<i class="fa-brands fa-pix text-lg"></i>' .
+    "\r\n" .
+    '                <span class="ml-4">Distribuidor</span>' .
     "\r\n" .
     '              </a>' .
     "\r\n" .
@@ -472,6 +489,20 @@ echo '        </a>' .
     '              <span class="ml-4">Campanhas</span>' .
     "\r\n" .
     '            </a>' .
+    "\r\n" .
+    '            </a>' .
+    "\r\n" .
+    '          </li>' .
+    "\r\n" .
+    '          <li class="relative px-6 py-3">' .
+    "\r\n" .
+    '            <a class="inline-flex items-center w-full text-sm font-semibold transition-colors duration-150 hover:text-gray-800 dark:hover:text-gray-200"' .
+    "\r\n" .
+    '              href="./?page=distributor">' .
+    "\r\n" .
+    '<i class="fa-brands fa-pix text-lg"></i>' .
+    "\r\n" .
+    '              <span class="ml-4">Distribuidor</span>' .
     "\r\n" .
     '            </a>' .
     "\r\n" .
