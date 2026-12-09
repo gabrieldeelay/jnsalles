@@ -1682,7 +1682,7 @@ function payment_mark_order_paid($provider, array $verified)
 
     $conn->begin_transaction();
     try {
-        $statement = $conn->prepare('SELECT o.status, o.product_id, o.total_amount, o.quantity, o.payment_method, o.referral_id, o.order_numbers, p.qty_numbers, c.firstname, c.lastname, c.phone FROM order_list o INNER JOIN customer_list c ON c.id = o.customer_id INNER JOIN product_list p ON p.id = o.product_id WHERE o.id = ? FOR UPDATE');
+        $statement = $conn->prepare('SELECT o.status, o.product_id, o.total_amount, o.quantity, o.payment_method, o.referral_id, o.order_numbers, p.qty_numbers, c.firstname, c.lastname, c.phone FROM order_list o LEFT JOIN customer_list c ON c.id = o.customer_id LEFT JOIN product_list p ON p.id = o.product_id WHERE o.id = ? FOR UPDATE');
         $statement->bind_param('i', $orderId);
         $statement->execute();
         $result = $statement->get_result();
@@ -1691,6 +1691,9 @@ function payment_mark_order_paid($provider, array $verified)
         if (!$order) {
             throw new RuntimeException('Pedido não encontrado.', 404);
         }
+        // Distributor PIX charges are monetary only: they intentionally have
+        // no customer, campaign, quota number, or stock side effect.
+        $standaloneDistributorPix = empty($order['product_id']) && (int) $order['quantity'] === 0;
         if ((string) $order['payment_method'] !== $definitions[$provider]['method']) {
             throw new RuntimeException('O gateway não corresponde ao pedido.', 409);
         }
@@ -1719,7 +1722,7 @@ function payment_mark_order_paid($provider, array $verified)
         // local. Restaure qualquer pedido expirado somente após a consulta
         // autenticada e sem duplicar cotas que já voltaram para a campanha.
         $restoredNumbers = (string) ($order['order_numbers'] ?? '');
-        if ($recoveringCanceledOrder) {
+        if ($recoveringCanceledOrder && !$standaloneDistributorPix) {
             $used = [];
             $usedStatement = $conn->prepare('SELECT order_numbers FROM order_list WHERE product_id = ? AND id <> ? AND status <> 3 FOR UPDATE');
             $productIdForLock = (int) $order['product_id'];
@@ -1784,15 +1787,17 @@ function payment_mark_order_paid($provider, array $verified)
         $updated->close();
 
         $quantity = max(0, (int) $order['quantity']);
-        $productId = (int) $order['product_id'];
-        $product = $conn->prepare('UPDATE product_list SET pending_numbers = GREATEST(0, CAST(pending_numbers AS SIGNED) - ?), paid_numbers = CAST(paid_numbers AS SIGNED) + ? WHERE id = ?');
-        $pendingDecrease = $previousStatus === 1 ? $quantity : 0;
-        $product->bind_param('iii', $pendingDecrease, $quantity, $productId);
-        $product->execute();
-        if ($product->affected_rows < 1) {
-            throw new RuntimeException('Campanha não encontrada.', 409);
+        if (!$standaloneDistributorPix) {
+            $productId = (int) $order['product_id'];
+            $product = $conn->prepare('UPDATE product_list SET pending_numbers = GREATEST(0, CAST(pending_numbers AS SIGNED) - ?), paid_numbers = CAST(paid_numbers AS SIGNED) + ? WHERE id = ?');
+            $pendingDecrease = $previousStatus === 1 ? $quantity : 0;
+            $product->bind_param('iii', $pendingDecrease, $quantity, $productId);
+            $product->execute();
+            if ($product->affected_rows < 1) {
+                throw new RuntimeException('Campanha não encontrada.', 409);
+            }
+            $product->close();
         }
-        $product->close();
 
         $referralCode = (string) ($order['referral_id'] ?? '');
         if ($referralCode !== '' && $referralCode !== '0') {
@@ -2569,3 +2574,4 @@ function payment_schedule_daily_cleanup()
 
     return true;
 }
+
