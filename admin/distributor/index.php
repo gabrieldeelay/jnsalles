@@ -18,7 +18,6 @@ $gatewayDefinitions = payment_provider_definitions();
 $activeGatewayLabel = $activeGateway && isset($gatewayDefinitions[$activeGateway])
     ? $gatewayDefinitions[$activeGateway]['label']
     : 'Nenhum gateway único ativo';
-$pixAmounts = [10, 20, 50, 100, 200, 500, 1000];
 ?>
 
 <style>
@@ -40,7 +39,7 @@ $pixAmounts = [10, 20, 50, 100, 200, 500, 1000];
                 <div class="distributor-card-head"><h3>Gerar PIX instantâneo</h3><p>Gateway ativo: <strong><?= htmlspecialchars($activeGatewayLabel, ENT_QUOTES, 'UTF-8') ?></strong>. Este PIX é avulso: não reserva, distribui ou anexa cotas.</p></div>
                 <div class="distributor-card-body">
                     <form id="distributor-pix-form" autocomplete="off">
-                        <div class="distributor-field"><label for="pix-amount">Valor do PIX</label><select id="pix-amount" name="amount" required><option value="">Selecione um valor pré-definido</option><?php foreach ($pixAmounts as $pixAmount): ?><option value="<?= number_format((float) $pixAmount, 2, '.', '') ?>">R$ <?= number_format((float) $pixAmount, 2, ',', '.') ?></option><?php endforeach; ?></select><span class="distributor-hint">Somente o valor será usado para criar a cobrança.</span></div>
+                        <div class="distributor-field"><label for="pix-amount">Valor exato do PIX</label><input id="pix-amount" name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 37,50" required><span class="distributor-hint">Digite exatamente o valor que deseja cobrar. Aceita vírgula ou ponto nos centavos.</span></div>
                         <div class="distributor-total">Total do PIX: <strong id="pix-total">R$ 0,00</strong></div>
                         <div class="distributor-actions"><span class="distributor-hint">Limite: 30 PIX ativos por vez.</span><button class="distributor-button" id="generate-pix" type="submit">Gerar PIX</button></div>
                         <div class="distributor-message" id="pix-message" role="status" aria-live="polite"></div>
@@ -82,7 +81,8 @@ $pixAmounts = [10, 20, 50, 100, 200, 500, 1000];
     var money = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL'});
     function message(target, type, text){ var el=$(target); el.attr('class','distributor-message ' + type).text(text).show(); }
     function updatePixTotal(){
-        var amount=parseFloat($('#pix-amount').val())||0;
+        var rawAmount=String($('#pix-amount').val()||'').replace(/[^0-9,.-]/g,'').replace(',','.');
+        var amount=parseFloat(rawAmount)||0;
         $('#pix-total').text(money.format(amount));
     }
     function toggleSpecific(mode, prefix){ $('#' + prefix + '-specific-wrap').toggleClass('visible', mode === 'specific'); }
@@ -107,7 +107,7 @@ $pixAmounts = [10, 20, 50, 100, 200, 500, 1000];
         var changed=false; pixSlots=pixSlots.filter(function(item){ item.remaining_seconds=Math.max(0,(item.remaining_seconds||0)-1); if(item.remaining_seconds===0){ changed=true; return false; } return true; });
         if(changed) renderPix();
     }
-    $('#pix-amount').on('change',updatePixTotal);
+    $('#pix-amount').on('input change',updatePixTotal);
     $('#quota-mode').on('change',function(){ toggleSpecific(this.value,'quota'); });
     $('#pix-prev').on('click',function(){ if(pixIndex>0){ pixIndex--; renderPix(); } });
     $('#pix-next').on('click',function(){ if(pixIndex<pixSlots.length-1){ pixIndex++; renderPix(); } });
