@@ -40,6 +40,10 @@ class Distributor extends DBConnection
             return false;
         }
 
+        // Older versions of the distributor stored campaign/customer links.
+        // Standalone PIX charges must also work on that already-created table.
+        $connection->query('ALTER TABLE `distributor_pix` MODIFY `product_id` INT UNSIGNED NULL, MODIFY `customer_id` INT UNSIGNED NULL');
+
         $ready = true;
         return true;
     }
@@ -202,7 +206,7 @@ class Distributor extends DBConnection
         return (int) ($row['total'] ?? 0);
     }
 
-    private function cancelGeneratedOrder($orderId, $distributorId, $productId, $quantity)
+    private function cancelGeneratedOrder($orderId, $distributorId)
     {
         $this->conn->begin_transaction();
         try {
@@ -211,12 +215,6 @@ class Distributor extends DBConnection
             $cancel->execute();
             $changed = $cancel->affected_rows;
             $cancel->close();
-            if ($changed > 0) {
-                $stock = $this->conn->prepare('UPDATE product_list SET pending_numbers = GREATEST(0, pending_numbers - ?) WHERE id = ?');
-                $stock->bind_param('ii', $quantity, $productId);
-                $stock->execute();
-                $stock->close();
-            }
             $mark = $this->conn->prepare('UPDATE distributor_pix SET status = 3 WHERE id = ?');
             $mark->bind_param('i', $distributorId);
             $mark->execute();
@@ -239,8 +237,8 @@ class Distributor extends DBConnection
             . 'o.pix_code, o.pix_qrcode, o.order_numbers, p.name AS campaign_name, '
             . 'c.firstname, c.lastname FROM distributor_pix d '
             . 'INNER JOIN order_list o ON o.id = d.order_id '
-            . 'INNER JOIN product_list p ON p.id = d.product_id '
-            . 'INNER JOIN customer_list c ON c.id = d.customer_id '
+            . 'LEFT JOIN product_list p ON p.id = d.product_id '
+            . 'LEFT JOIN customer_list c ON c.id = d.customer_id '
             . 'WHERE d.expires_at > NOW() AND d.status <> 3 AND o.status <> 3 '
             . 'ORDER BY d.id DESC LIMIT 30'
         );
@@ -256,9 +254,9 @@ class Distributor extends DBConnection
                 'status' => (int) $row['order_status'] === 2 ? 'paid' : 'pending',
                 'pix_code' => (string) $row['pix_code'],
                 'pix_qrcode' => (string) $row['pix_qrcode'],
-                'numbers' => (string) $row['order_numbers'],
-                'campaign' => (string) $row['campaign_name'],
-                'customer' => trim((string) $row['firstname'] . ' ' . (string) $row['lastname']),
+                'numbers' => trim((string) $row['order_numbers']) !== '' ? (string) $row['order_numbers'] : 'Não anexadas',
+                'campaign' => trim((string) $row['campaign_name']) !== '' ? (string) $row['campaign_name'] : 'PIX avulso',
+                'customer' => trim((string) $row['firstname'] . ' ' . (string) $row['lastname']) !== '' ? trim((string) $row['firstname'] . ' ' . (string) $row['lastname']) : 'Sem cliente',
             ];
         }
         return $this->response(['status' => 'success', 'active_limit' => self::MAX_ACTIVE_PIX, 'pix' => $pix]);
@@ -274,99 +272,40 @@ class Distributor extends DBConnection
             return $this->response(['status' => 'failed', 'msg' => 'O limite de 30 PIX simultâneos já foi atingido.']);
         }
 
-        $productId = (int) ($_POST['product_id'] ?? 0);
-        $customerId = (int) ($_POST['customer_id'] ?? 0);
-        $mode = ($_POST['allocation_mode'] ?? 'random') === 'specific' ? 'specific' : 'random';
-        $quantity = max(0, (int) ($_POST['quantity'] ?? 0));
-        if ($productId <= 0 || $customerId <= 0) {
-            return $this->response(['status' => 'failed', 'msg' => 'Escolha a campanha e o cliente.']);
+        $rawAmount = preg_replace('/[^0-9,.-]/', '', (string) ($_POST['amount'] ?? ''));
+        $amount = round((float) str_replace(',', '.', $rawAmount), 2);
+        $allowedAmounts = [10.00, 20.00, 50.00, 100.00, 200.00, 500.00, 1000.00];
+        if (!in_array($amount, $allowedAmounts, true)) {
+            return $this->response(['status' => 'failed', 'msg' => 'Escolha um valor PIX pré-definido.']);
         }
 
         $this->conn->begin_transaction();
         try {
-            $productStatement = $this->conn->prepare(
-                'SELECT name, price, qty_numbers, paid_numbers, pending_numbers FROM product_list '
-                . 'WHERE id = ? AND delete_flag = 0 AND status <> 3 LIMIT 1 FOR UPDATE'
-            );
-            $productStatement->bind_param('i', $productId);
-            $productStatement->execute();
-            $product = $productStatement->get_result()->fetch_assoc();
-            $productStatement->close();
-            if (!$product) {
-                throw new RuntimeException('Campanha não encontrada ou indisponível.');
-            }
-
-            $customerStatement = $this->conn->prepare('SELECT id, firstname, lastname, email, cpf, phone FROM customer_list WHERE id = ? LIMIT 1');
-            $customerStatement->bind_param('i', $customerId);
-            $customerStatement->execute();
-            $customer = $customerStatement->get_result()->fetch_assoc();
-            $customerStatement->close();
-            if (!$customer) {
-                throw new RuntimeException('Cliente não localizado.');
-            }
-
-            $totalNumbers = (int) $product['qty_numbers'];
-            $numbers = $mode === 'specific'
-                ? $this->specificNumbers($_POST['numbers'] ?? '', $totalNumbers)
-                : $this->randomNumbers($productId, $totalNumbers, $quantity);
-            if ($mode === 'specific') {
-                $quantity = count($numbers);
-            }
-            if ($quantity < 1 || $quantity > 50000 || count($numbers) !== $quantity) {
-                throw new RuntimeException($mode === 'specific' ? 'Informe cotas específicas válidas e livres.' : 'Informe uma quantidade válida de cotas livres.');
-            }
-            if (!$this->numbersAreFree($productId, $numbers, $totalNumbers)) {
-                throw new RuntimeException('Uma das cotas escolhidas já foi utilizada. Atualize e tente novamente.');
-            }
-            $available = $totalNumbers - (int) $product['paid_numbers'] - (int) $product['pending_numbers'];
-            if ($quantity > $available) {
-                throw new RuntimeException('A campanha não possui cotas livres suficientes.');
-            }
-
-            $amount = round((float) $product['price'] * $quantity, 2);
-            if ($amount <= 0) {
-                throw new RuntimeException('A campanha precisa ter um valor de cota maior que zero.');
-            }
             $code = 'D-' . uniqidReal();
             $orderToken = hash('sha256', $code . microtime(true));
-            $productName = (string) $product['name'];
-            $orderNumbers = implode(',', $numbers);
+            $productName = 'PIX avulso do Distribuidor';
             $paymentMethod = 'Distribuidor';
             $expiration = (string) self::EXPIRATION_MINUTES;
             $createdAt = date('Y-m-d H:i:s');
             $pendingStatus = 1;
+            $quantity = 0;
             $orderStatement = $this->conn->prepare(
                 'INSERT INTO order_list (code, customer_id, product_name, quantity, status, total_amount, order_token, '
                 . 'order_numbers, product_id, payment_method, order_expiration, date_created, date_updated) '
-                . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                . 'VALUES (?, NULL, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)'
             );
-            $orderStatement->bind_param('sisiidssissss', $code, $customerId, $productName, $quantity, $pendingStatus, $amount, $orderToken, $orderNumbers, $productId, $paymentMethod, $expiration, $createdAt, $createdAt);
+            $orderStatement->bind_param('ssiidsssss', $code, $productName, $quantity, $pendingStatus, $amount, $orderToken, $paymentMethod, $expiration, $createdAt, $createdAt);
             if (!$orderStatement->execute()) {
                 throw new RuntimeException('Não foi possível criar o pedido do PIX.');
             }
             $orderId = (int) $this->conn->insert_id;
             $orderStatement->close();
 
-            $itemStatement = $this->conn->prepare('INSERT INTO order_items (order_id, product_id, quantity, price) VALUES (?, ?, ?, ?)');
-            $unitPrice = (float) $product['price'];
-            $itemStatement->bind_param('iiid', $orderId, $productId, $quantity, $unitPrice);
-            if (!$itemStatement->execute()) {
-                throw new RuntimeException('Não foi possível registrar as cotas do PIX.');
-            }
-            $itemStatement->close();
-
-            $stockStatement = $this->conn->prepare('UPDATE product_list SET pending_numbers = pending_numbers + ? WHERE id = ?');
-            $stockStatement->bind_param('ii', $quantity, $productId);
-            if (!$stockStatement->execute()) {
-                throw new RuntimeException('Não foi possível reservar as cotas do PIX.');
-            }
-            $stockStatement->close();
-
             $expiresAt = (new DateTimeImmutable('now', new DateTimeZone('America/Sao_Paulo')))->modify('+' . self::EXPIRATION_MINUTES . ' minutes')->format('Y-m-d H:i:s');
             $createdBy = (int) $_SESSION['userdata']['id'];
             $pixStatus = 1;
-            $pixStatement = $this->conn->prepare('INSERT INTO distributor_pix (order_id, product_id, customer_id, created_by, amount, expires_at, status) VALUES (?, ?, ?, ?, ?, ?, ?)');
-            $pixStatement->bind_param('iiiidsi', $orderId, $productId, $customerId, $createdBy, $amount, $expiresAt, $pixStatus);
+            $pixStatement = $this->conn->prepare('INSERT INTO distributor_pix (order_id, product_id, customer_id, created_by, amount, expires_at, status) VALUES (?, NULL, NULL, ?, ?, ?, ?)');
+            $pixStatement->bind_param('iidsi', $orderId, $createdBy, $amount, $expiresAt, $pixStatus);
             if (!$pixStatement->execute()) {
                 throw new RuntimeException('Não foi possível registrar a janela do PIX.');
             }
@@ -382,18 +321,18 @@ class Distributor extends DBConnection
         $payment = payment_create_pix(
             $orderId,
             $amount,
-            trim((string) $customer['firstname'] . ' ' . (string) $customer['lastname']),
-            (string) $customer['email'],
-            (string) $customer['cpf'],
+            'Distribuidor JNSalles',
+            '',
+            '',
             self::EXPIRATION_MINUTES,
-            (string) $customer['phone']
+            ''
         );
         if (!empty($payment['queued'])) {
-            $this->cancelGeneratedOrder($orderId, $distributorId, $productId, $quantity);
+            $this->cancelGeneratedOrder($orderId, $distributorId);
             return $this->response(['status' => 'failed', 'msg' => 'O gateway está ocupado. Tente gerar este PIX novamente em alguns segundos.']);
         }
         if (empty($payment['ok'])) {
-            $this->cancelGeneratedOrder($orderId, $distributorId, $productId, $quantity);
+            $this->cancelGeneratedOrder($orderId, $distributorId);
             return $this->response(['status' => 'failed', 'msg' => $payment['message'] ?? 'Não foi possível gerar o PIX.']);
         }
 
@@ -403,7 +342,7 @@ class Distributor extends DBConnection
         $order = $orderStatement->get_result()->fetch_assoc();
         $orderStatement->close();
         if (!$order || trim((string) $order['pix_code']) === '') {
-            $this->cancelGeneratedOrder($orderId, $distributorId, $productId, $quantity);
+            $this->cancelGeneratedOrder($orderId, $distributorId);
             return $this->response(['status' => 'failed', 'msg' => 'O gateway não devolveu o código PIX.']);
         }
 
@@ -419,9 +358,10 @@ class Distributor extends DBConnection
                 'status' => 'pending',
                 'pix_code' => (string) $order['pix_code'],
                 'pix_qrcode' => (string) $order['pix_qrcode'],
-                'numbers' => $orderNumbers,
-                'campaign' => (string) $product['name'],
-                'customer' => trim((string) $customer['firstname'] . ' ' . (string) $customer['lastname']),
+                'numbers' => 'Não anexadas',
+                'campaign' => 'PIX avulso',
+                'customer' => 'Sem cliente',
+                'provider' => $payment['provider'] ?? 'Gateway ativo',
             ],
         ]);
     }
@@ -548,3 +488,4 @@ if (basename((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === basename(__FILE__
             break;
     }
 }
+
